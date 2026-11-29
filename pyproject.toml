@@ -1,0 +1,28 @@
+[project]
+name = "tripwire"
+version = "0.1.0"
+description = "Tripwire: identity, containment and surgical rollback for multi-agent systems (MCP server)"
+authors = [
+    { name = "IAMVENEETH", email = "whoisveneeth@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "mcp[cli]>=2.3.0",
+    "starlette>=1.10.0",
+    "uvicorn>=0.55.0",
+]
+
+[project.scripts]
+tripwire = "tripwire.server:main"
+
+[build-system]
+requires = ["uv_build>=0.9.17,<0.10.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

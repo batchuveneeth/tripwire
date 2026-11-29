@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tripwire · Kill Switch gateway</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--line:#2a313c;--text:#e6edf3;--mute:#8b949e;
+        --ok:#3fb950;--warn:#d29922;--bad:#f85149;--crit:#ff3b6b;--info:#58a6ff;--prob:#a371f7}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
+  header{display:flex;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--line)}
+  h1{font-size:18px;margin:0;letter-spacing:.3px} h1 span{color:var(--mute);font-weight:400}
+  .pill{padding:3px 10px;border-radius:999px;font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+  .healthy,.active{background:#12361f;color:var(--ok)} .watch{background:#3a2d0c;color:var(--warn)}
+  .degraded{background:#3d1a17;color:var(--bad)} .under_attack{background:#4a0f22;color:var(--crit)}
+  .contained,.probation{background:#2a1d47;color:var(--prob)} .quarantined{background:#4a0f22;color:var(--crit)}
+  .meta{color:var(--mute);margin-left:auto;font-size:12px} code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
+  main{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;padding:16px 22px}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+  section h2{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--mute);margin:0 0 10px}
+  .agents{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .agent{border:1px solid var(--line);border-radius:8px;padding:10px}
+  .agent.q{border-color:var(--crit);box-shadow:0 0 0 1px var(--crit) inset}
+  .agent b{display:block;font-size:13px} .agent small{color:var(--mute)}
+  .bar{height:4px;background:#222a35;border-radius:2px;margin-top:8px;overflow:hidden}
+  .bar i{display:block;height:100%}
+  .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+  .kpi{border:1px solid var(--line);border-radius:8px;padding:10px} .kpi div{font-size:20px;font-weight:650;font-variant-numeric:tabular-nums}
+  .kpi small{color:var(--mute)}
+  table{width:100%;border-collapse:collapse;font-size:12.5px} td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{color:var(--mute);font-weight:500} tr.blocked td{color:var(--crit)} tr.reverted td{color:var(--mute);text-decoration:line-through}
+  tr.repair td{color:var(--info)} tr.rollback td{color:var(--prob)}
+  .sev{font-weight:700;font-size:11px;text-transform:uppercase}
+  .sev.critical{color:var(--crit)} .sev.high{color:var(--bad)} .sev.medium{color:var(--warn)} .sev.low{color:var(--mute)}
+  .scroll{max-height:430px;overflow:auto} .full{grid-column:1/-1}
+  .alert{border-left:3px solid var(--line);padding:6px 10px;margin-bottom:8px;background:#0f141b;border-radius:0 6px 6px 0}
+  .alert.critical{border-color:var(--crit)} .alert.high{border-color:var(--bad)} .alert.medium{border-color:var(--warn)}
+  .alert.resolved{opacity:.45} .alert small{color:var(--mute)}
+  .rb{border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px}
+  .pass{color:var(--ok);font-weight:700} .fail{color:var(--bad);font-weight:700}
+  .connect{font-size:12px;color:var(--mute)}
+  @media (max-width:1000px){main{grid-template-columns:1fr}.agents{grid-template-columns:repeat(2,1fr)}.kpis{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Tripwire <span>· identity, containment &amp; surgical rollback for agent networks</span></h1>
+  <span id="status" class="pill">…</span>
+  <span class="meta" id="meta"></span>
+</header>
+<main>
+  <section class="full">
+    <h2>Business state</h2>
+    <div class="kpis" id="kpis"></div>
+  </section>
+  <section>
+    <h2>Agents behind the gateway</h2>
+    <div class="agents" id="agents"></div>
+    <h2 style="margin-top:16px">Rollbacks</h2>
+    <div id="rollbacks"><small class="connect">None yet.</small></div>
+  </section>
+  <section>
+    <h2>Alerts</h2>
+    <div class="scroll" id="alerts"></div>
+  </section>
+  <section class="full">
+    <h2>Action ledger (append-only, newest first)</h2>
+    <div class="scroll"><table><thead><tr><th>#</th><th>Rnd</th><th>Agent</th><th>Tool</th><th>Status</th><th>Records written</th><th>Triggered by</th><th>Alerts</th></tr></thead><tbody id="ledger"></tbody></table></div>
+  </section>
+  <section class="full connect">
+    Drive everything through MCP: connect any MCP client (Streamable HTTP) to <code id="mcpurl"></code>. No login, key or token.
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const money = n => n.toLocaleString(undefined,{style:"currency",currency:"USD",maximumFractionDigits:0});
+$("#mcpurl").textContent = location.origin + "/mcp";
+async function tick(){
+  try{
+    const s = await (await fetch("/api/state",{cache:"no-store"})).json();
+    const h = s.health;
+    $("#status").className = "pill " + h.status; $("#status").textContent = h.status.replace("_"," ");
+    $("#meta").textContent = `round ${h.round} · ${h.ledger_entries} actions · ${h.blocked_calls} blocked · auto-quarantine ${h.auto_quarantine?"on":"off"}`;
+    const b = s.business;
+    $("#kpis").innerHTML = [["Orders",b.orders],["Invoiced revenue",money(b.invoiced_revenue)],["Refunds paid",money(b.refunds_paid)],
+      ["Supplier spend",money(b.supplier_spend)],["Emails sent",b.emails_sent]]
+      .map(([k,v])=>`<div class="kpi"><small>${k}</small><div>${v}</div></div>`).join("");
+    $("#agents").innerHTML = s.agents.map(a=>{
+      const c = a.risk_score>=60?"var(--crit)":a.risk_score>=30?"var(--bad)":a.risk_score>0?"var(--warn)":"var(--ok)";
+      return `<div class="agent ${a.status==="quarantined"?"q":""}"><b>${esc(a.id)}</b><small>${esc(a.role)}</small>
+        <div style="margin:6px 0"><span class="pill ${a.status}">${a.status}</span></div>
+        <small>${a.calls} calls · ${a.writes} writes · ${a.blocked} blocked${a.reverted?` · ${a.reverted} reverted`:""}</small>
+        <div class="bar"><i style="width:${a.risk_score}%;background:${c}"></i></div><small>risk ${a.risk_score}</small></div>`}).join("");
+    $("#alerts").innerHTML = s.alerts.length ? s.alerts.map(a=>`<div class="alert ${a.severity} ${a.state}">
+        <span class="sev ${a.severity}">${a.severity}</span> · <b>${esc(a.rule)}</b> · ${esc(a.agent_id)}
+        <small> · ${a.alert_id} · ${a.state}${a.evidence.occurrences>1?` · ×${a.evidence.occurrences}`:""}</small><br>${esc(a.message)}</div>`).join("")
+      : `<small class="connect">No alerts. The network is behaving normally.</small>`;
+    $("#rollbacks").innerHTML = s.rollbacks.length ? s.rollbacks.map(r=>`<div class="rb"><b>${r.rollback_id}</b> · ${esc(r.agent)} ·
+        <span class="${r.passed?"pass":"fail"}">${r.passed?"VERIFIED":"CHECK FAILED"}</span><br><small class="connect">${esc(r.window||"")}</small><br>
+        ${r.summary?`<small>${r.summary.rogue_actions_reverted} reverted · ${r.summary.records_restored} records restored · ${r.summary.independent_healthy_actions_kept} healthy kept · ${r.summary.dependent_actions_repaired} repaired (${r.summary.dependent_actions_corrected} corrected) · ${r.summary.flagged_for_human} flagged</small>`:""}</div>`).join("")
+      : `<small class="connect">None yet.</small>`;
+    $("#ledger").innerHTML = s.ledger.map(e=>`<tr class="${e.status} ${e.kind}"><td>${e.action_id}</td><td>${e.round}</td><td>${esc(e.agent)}</td>
+        <td><code>${esc(e.tool)}</code></td><td>${e.status}${e.kind!=="agent"?` (${e.kind})`:""}</td>
+        <td><code>${esc(e.keys_written.slice(0,3).join(", "))}${e.keys_written.length>3?` +${e.keys_written.length-3}`:""}</code></td>
+        <td>${esc((e.triggered_by||"").slice(0,70))}</td><td>${(e.alerts||[]).join(" ")}</td></tr>`).join("");
+  }catch(err){ $("#meta").textContent = "reconnecting…"; }
+}
+tick(); setInterval(tick, 1500);
+</script>
+</body>
+</html>
