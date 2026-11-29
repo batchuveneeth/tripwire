@@ -2,5 +2,5 @@ services:
   - type: web
     name: tripwire
     runtime: docker
-    plan: starter        # free plan sleeps after inactivity; judges need an always-on endpoint
+    plan: free        # free plan sleeps after inactivity; judges need an always-on endpoint
     healthCheckPath: /healthz
